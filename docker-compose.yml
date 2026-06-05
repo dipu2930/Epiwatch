@@ -1,0 +1,66 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: epiwatch_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: epiwatch_db
+      POSTGRES_USER: epiwatch_user
+      POSTGRES_PASSWORD: epiwatch_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U epiwatch_user -d epiwatch_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: epiwatch_api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://epiwatch_user:epiwatch_pass@postgres:5432/epiwatch_db
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: epiwatch_db
+      DB_USER: epiwatch_user
+      DB_PASS: epiwatch_pass
+      JWT_SECRET: change-this-in-production-use-a-long-random-string
+      JWT_EXPIRES_IN: 7d
+      FRONTEND_URL: http://localhost:5173
+      RATE_LIMIT_MAX_REQUESTS: 100000
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend/src:/app/src
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: epiwatch_frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:3001/api
+      VITE_WS_URL: ws://localhost:3001/ws
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
